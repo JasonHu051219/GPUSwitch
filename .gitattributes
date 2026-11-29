@@ -1,0 +1,20 @@
+# Normalize line endings: store LF in the repository, check out LF everywhere.
+* text=auto
+
+# Source / docs / scripts always use LF in the working tree
+*.py    text eol=lf
+*.md    text eol=lf
+*.txt   text eol=lf
+*.iss   text eol=lf
+*.spec  text eol=lf
+*.gitignore text eol=lf
+*.gitattributes text eol=lf
+
+# Binary assets must never be converted
+*.ico   binary
+*.jpg   binary
+*.jpeg  binary
+*.png   binary
+*.gif   binary
+*.exe   binary
+*.dll   binary
