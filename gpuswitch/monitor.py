@@ -29,6 +29,7 @@ class ProcessMonitor(QObject):
         self._stop_event = threading.Event()
         self._thread = None
         self._cooldown_seconds = DEFAULT_COOLDOWN_SECONDS
+        self._poll_interval = MONITOR_POLL_INTERVAL
         self._cooldowns = {}
         self._known = set()
         self._baseline_pending = True
@@ -58,6 +59,10 @@ class ProcessMonitor(QObject):
                 MIN_COOLDOWN_SECONDS,
                 min(MAX_COOLDOWN_SECONDS, int(seconds)),
             )
+
+    def set_poll_interval(self, seconds):
+        with self._lock:
+            self._poll_interval = max(1.0, min(5.0, float(seconds)))
 
     def suppress(self, path):
         with self._lock:
@@ -99,7 +104,9 @@ class ProcessMonitor(QObject):
             else:
                 self._emit_new_processes(current, current_keys)
             self._known = current_keys
-            self._stop_event.wait(MONITOR_POLL_INTERVAL)
+            with self._lock:
+                interval = self._poll_interval
+            self._stop_event.wait(interval)
 
     def _emit_new_processes(self, current, current_keys):
         new_keys = current_keys - self._known

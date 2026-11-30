@@ -1,6 +1,17 @@
 from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QColor
 
 from .config import APPLICATION_NAME, ORGANIZATION_NAME
+
+
+def accent_color(palette):
+    """Return the system accent color from the palette."""
+    return palette.highlight().color()
+
+
+def contrasting_text(color):
+    """Black or white text that stays readable on the given accent color."""
+    return QColor('#ffffff') if color.lightness() < 160 else QColor('#000000')
 
 
 def _use_modern_style(app):

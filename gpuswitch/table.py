@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from .config import GPU_LABELS
+from .theme import accent_color, contrasting_text
 from .utils import check_state_value
 
 ACCENT_BAR_WIDTH = 3
@@ -84,7 +85,7 @@ class RowAwareDelegate(QStyledItemDelegate):
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(option.palette.highlight().color())
+        painter.setBrush(accent_color(option.palette))
         painter.drawRoundedRect(rect, ACCENT_BAR_WIDTH / 2, ACCENT_BAR_WIDTH / 2)
         painter.restore()
 
@@ -185,7 +186,7 @@ class CheckBoxDelegate(RowAwareDelegate):
         rect = self._box_rect(option)
         checked = check_state_value(index.data(Qt.CheckStateRole)) == check_state_value(Qt.Checked)
         palette = option.palette
-        accent = palette.highlight().color()
+        accent = accent_color(palette)
         base = palette.base().color()
         if checked:
             border = accent
@@ -199,7 +200,7 @@ class CheckBoxDelegate(RowAwareDelegate):
         painter.setBrush(background)
         painter.drawRoundedRect(rect, 3, 3)
         if checked:
-            painter.setPen(QPen(palette.highlightedText().color(), 2))
+            painter.setPen(QPen(contrasting_text(accent), 2))
             painter.drawLine(rect.left() + 4, rect.top() + 8, rect.left() + 7, rect.top() + 11)
             painter.drawLine(rect.left() + 7, rect.top() + 11, rect.left() + 12, rect.top() + 5)
         painter.restore()
@@ -220,19 +221,25 @@ class DeleteButtonDelegate(RowAwareDelegate):
 
     delete_requested = Signal(int)
 
+    @staticmethod
+    def _button_rect(option):
+        margin_y = 4 if option.rect.height() <= 30 else 6
+        return option.rect.adjusted(10, margin_y, -10, -margin_y)
+
     def paint(self, painter, option, index):
         self.paint_row_background(painter, option, index)
 
-        rect = option.rect.adjusted(10, 6, -10, -6)
+        rect = self._button_rect(option)
+        accent = accent_color(option.palette)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor('#ff4d4f'))
+        painter.setBrush(accent)
         painter.drawRoundedRect(rect, 4, 4)
         font = QFont(option.font)
         font.setBold(True)
         painter.setFont(font)
-        painter.setPen(QColor('#ffffff'))
+        painter.setPen(contrasting_text(accent))
         painter.drawText(rect, Qt.AlignCenter, '删除')
         painter.restore()
         self.paint_accent_bar(painter, option, index)
@@ -240,7 +247,7 @@ class DeleteButtonDelegate(RowAwareDelegate):
     def editorEvent(self, event, model, option, index):
         if event.type() != QEvent.MouseButtonRelease:
             return False
-        if not option.rect.adjusted(10, 6, -10, -6).contains(event.position().toPoint()):
+        if not self._button_rect(option).contains(event.position().toPoint()):
             return False
         self.delete_requested.emit(index.row())
         return True

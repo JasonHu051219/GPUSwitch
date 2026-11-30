@@ -1,3 +1,4 @@
+import json
 import os
 
 from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
@@ -6,7 +7,6 @@ from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QCheckBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -26,14 +26,18 @@ from PySide6.QtWidgets import (
 
 from .config import (
     APPLICATION_NAME,
+    APP_VERSION,
     DEFAULT_COOLDOWN_SECONDS,
     GITHUB_URL,
     GPU_LABELS,
     ISSUES_URL,
     MAX_COOLDOWN_SECONDS,
     MIN_COOLDOWN_SECONDS,
+    MONITOR_POLL_INTERVAL,
     ORGANIZATION_NAME,
     RELEASES_URL,
+    TABLE_COMPACT_ROW_HEIGHT,
+    TABLE_ROW_HEIGHT,
 )
 from .dialogs import AboutDialog, AskDialog, PathEditorDialog, SettingsDialog
 from .monitor import ProcessMonitor
@@ -118,9 +122,18 @@ class GPUSwitch(QMainWindow):
         self.is_loading = False
 
         self.settings = QSettings(ORGANIZATION_NAME, APPLICATION_NAME)
+        self.settings.remove('appearance/accent')
+        width = max(self.minimumWidth(), setting_int(self.settings, 'window/width', 1180))
+        height = max(self.minimumHeight(), setting_int(self.settings, 'window/height', 700))
+        self.resize(width, height)
         self.theme_mode = self.settings.value('appearance/theme', 'system')
         if self.theme_mode not in ('system', 'light', 'dark'):
             self.theme_mode = 'system'
+        self.compact_rows = setting_bool(
+            self.settings,
+            'appearance/compact_rows',
+            False,
+        )
         self.cooldown_seconds = max(
             MIN_COOLDOWN_SECONDS,
             min(
@@ -128,6 +141,13 @@ class GPUSwitch(QMainWindow):
                 setting_int(self.settings, 'monitor/cooldown_seconds', DEFAULT_COOLDOWN_SECONDS),
             ),
         )
+        self.poll_interval = setting_int(
+            self.settings,
+            'monitor/poll_interval',
+            int(MONITOR_POLL_INTERVAL),
+        )
+        if self.poll_interval not in (1, 2, 5):
+            self.poll_interval = 1
         self.start_minimized = setting_bool(self.settings, 'general/start_minimized', False)
 
         icon_path = get_resource_path('app_icon.ico')
@@ -136,6 +156,7 @@ class GPUSwitch(QMainWindow):
 
         self.monitor = ProcessMonitor(self)
         self.monitor.set_cooldown_seconds(self.cooldown_seconds)
+        self.monitor.set_poll_interval(self.poll_interval)
         self.monitor.request_ask.connect(self.show_ask_dialog)
 
         self.setup_menu_bar()
@@ -157,6 +178,32 @@ class GPUSwitch(QMainWindow):
         action_add.setShortcut(QKeySequence.Open)
         action_add.triggered.connect(self.add_new_app)
         self.file_menu.addAction(action_add)
+        self.file_menu.addSeparator()
+
+        action_import = QAction(
+            self.style().standardIcon(QStyle.SP_DialogOpenButton),
+            '导入 GPU 偏好...',
+            self,
+        )
+        action_import.triggered.connect(self.import_preferences)
+        self.file_menu.addAction(action_import)
+
+        action_export = QAction(
+            self.style().standardIcon(QStyle.SP_DialogSaveButton),
+            '导出 GPU 偏好...',
+            self,
+        )
+        action_export.triggered.connect(self.export_preferences)
+        self.file_menu.addAction(action_export)
+
+        action_export_all = QAction(
+            self.style().standardIcon(QStyle.SP_DialogSaveButton),
+            '导出全部配置...',
+            self,
+        )
+        action_export_all.triggered.connect(self.export_all_config)
+        self.file_menu.addAction(action_export_all)
+        self.file_menu.addSeparator()
 
         action_refresh = QAction(self.style().standardIcon(QStyle.SP_BrowserReload), '刷新列表', self)
         action_refresh.setShortcut(QKeySequence.Refresh)
@@ -281,7 +328,7 @@ class GPUSwitch(QMainWindow):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.ElideRight)
-        self.table.verticalHeader().setDefaultSectionSize(36)
+        self.table.verticalHeader().setDefaultSectionSize(self.row_height())
 
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Interactive)
@@ -310,24 +357,11 @@ class GPUSwitch(QMainWindow):
         self.status_label = QLabel('列表已更新')
         self.status_label.setStyleSheet('color: #31C950;')
 
-        self.check_minimize_to_tray = QCheckBox('最小化到系统托盘')
-        self.check_minimize_to_tray.setChecked(
-            setting_bool(self.settings, 'general/close_to_tray', True)
-        )
-        self.check_minimize_to_tray.stateChanged.connect(self.on_close_to_tray_changed)
-
-        self.check_autostart = QCheckBox('开机自动启动')
-        self.check_autostart.setChecked(self.is_autostart_enabled())
-        self.check_autostart.stateChanged.connect(self.toggle_autostart)
-
         self.btn_apply = QPushButton('应用所有更改')
         self.btn_apply.setEnabled(False)
         self.btn_apply.clicked.connect(self.apply_all_changes)
 
         bottom_bar.addWidget(self.status_label)
-        bottom_bar.addSpacing(20)
-        bottom_bar.addWidget(self.check_minimize_to_tray)
-        bottom_bar.addWidget(self.check_autostart)
         bottom_bar.addStretch()
         bottom_bar.addWidget(self.btn_apply)
         self.main_layout.addLayout(bottom_bar)
@@ -380,6 +414,7 @@ class GPUSwitch(QMainWindow):
     def add_row(self, entry):
         row = self.table.rowCount()
         self.table.insertRow(row)
+        self.table.setRowHeight(row, self.row_height())
 
         name_item = QTableWidgetItem(os.path.basename(entry.path))
         name_item.setFlags(name_item.flags() & ~Qt.ItemIsEditable)
@@ -470,8 +505,161 @@ class GPUSwitch(QMainWindow):
             return
 
         path = file_path.replace('/', '\\')
-        self.registry.set_preference(path, 0, False)
+        gpu_index = setting_int(self.settings, 'defaults/gpu_index', 0)
+        if gpu_index not in (0, 1, 2):
+            gpu_index = 0
+        ask = setting_bool(self.settings, 'defaults/ask', False)
+        self.registry.set_preference(path, gpu_index, ask)
         self.load_apps()
+
+    def export_preferences(self):
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            '导出 GPU 偏好',
+            'GPUSwitch-GPU-Preferences.json',
+            'JSON (*.json)',
+        )
+        if not file_path:
+            return
+
+        if not file_path.lower().endswith('.json'):
+            file_path += '.json'
+
+        entries = [
+            {
+                'path': entry.path,
+                'gpu_index': entry.gpu_index,
+                'ask': entry.ask,
+            }
+            for entry in self.registry.list_entries()
+        ]
+        try:
+            with open(file_path, 'w', encoding='utf-8') as handle:
+                json.dump({'entries': entries}, handle, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            QMessageBox.warning(self, '导出失败', f'无法写入文件: {exc}')
+            return
+
+        QMessageBox.information(
+            self,
+            '导出成功',
+            f'已导出 {len(entries)} 项 GPU 偏好。',
+        )
+
+    def export_all_config(self):
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            '导出全部配置',
+            'GPUSwitch-All-Config.json',
+            'JSON (*.json)',
+        )
+        if not file_path:
+            return
+
+        if not file_path.lower().endswith('.json'):
+            file_path += '.json'
+
+        settings_data = {}
+        for key in self.settings.allKeys():
+            value = self.settings.value(key)
+            if isinstance(value, (bool, int, float, str)) or value is None:
+                settings_data[key] = value
+            else:
+                settings_data[key] = str(value)
+
+        gpu_entries = [
+            {
+                'path': entry.path,
+                'gpu_index': entry.gpu_index,
+                'ask': entry.ask,
+            }
+            for entry in self.registry.list_entries()
+        ]
+        data = {
+            'app_version': APP_VERSION,
+            'autostart': self.is_autostart_enabled(),
+            'settings': settings_data,
+            'gpu_preferences': gpu_entries,
+        }
+
+        try:
+            with open(file_path, 'w', encoding='utf-8') as handle:
+                json.dump(data, handle, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            QMessageBox.warning(self, '导出失败', f'无法写入文件: {exc}')
+            return
+
+        QMessageBox.information(
+            self,
+            '导出成功',
+            f'已导出 {len(settings_data)} 项设置和 {len(gpu_entries)} 项 GPU 偏好。',
+        )
+
+    def import_preferences(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            '导入 GPU 偏好',
+            '',
+            'JSON (*.json)',
+        )
+        if not file_path:
+            return
+
+        try:
+            with open(file_path, 'r', encoding='utf-8') as handle:
+                data = json.load(handle)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, '导入失败', f'无法读取文件: {exc}')
+            return
+
+        raw_entries = data.get('entries', []) if isinstance(data, dict) else data
+        if not isinstance(raw_entries, list):
+            QMessageBox.warning(self, '导入失败', '文件格式不正确。')
+            return
+
+        entries = {}
+        for item in raw_entries:
+            if not isinstance(item, dict):
+                continue
+            path = item.get('path')
+            gpu_index = item.get('gpu_index', 0)
+            ask = item.get('ask', False)
+            if not isinstance(path, str) or not path.strip():
+                continue
+            if isinstance(gpu_index, bool) or not isinstance(gpu_index, int):
+                continue
+            if gpu_index not in (0, 1, 2):
+                continue
+            if isinstance(ask, str):
+                ask = ask.strip().lower() in ('1', 'true', 'yes', 'on')
+            else:
+                ask = bool(ask)
+            path = path.strip().replace('/', '\\')
+            entries[path.lower()] = (path, gpu_index, ask)
+
+        if not entries:
+            QMessageBox.warning(self, '导入失败', '文件中没有有效的 GPU 偏好项。')
+            return
+
+        reply = QMessageBox.question(
+            self,
+            '确认导入',
+            f'将导入 {len(entries)} 项 GPU 偏好，同路径项会被覆盖。\n是否继续？',
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+
+        try:
+            for path, gpu_index, ask in entries.values():
+                self.registry.set_preference(path, gpu_index, ask)
+        except OSError as exc:
+            QMessageBox.warning(self, '导入失败', f'写入注册表时出错: {exc}')
+            return
+
+        self.load_apps()
+        QMessageBox.information(self, '导入成功', f'已导入 {len(entries)} 项 GPU 偏好。')
 
     def delete_app_confirm(self, path):
         reply = QMessageBox.question(
@@ -520,10 +708,6 @@ class GPUSwitch(QMainWindow):
             return True
         except Exception as exc:
             QMessageBox.warning(self, '权限错误', f'设置自启动失败: {exc}')
-            actual = self.registry.is_autostart_enabled()
-            self.check_autostart.blockSignals(True)
-            self.check_autostart.setChecked(actual)
-            self.check_autostart.blockSignals(False)
             return False
 
     def set_theme(self, mode):
@@ -544,8 +728,24 @@ class GPUSwitch(QMainWindow):
         self.settings.setValue('monitor/cooldown_seconds', self.cooldown_seconds)
         self.monitor.set_cooldown_seconds(self.cooldown_seconds)
 
-    def on_close_to_tray_changed(self, state):
-        self.settings.setValue('general/close_to_tray', check_state_value(state) != 0)
+    def set_poll_interval(self, seconds):
+        seconds = int(seconds)
+        if seconds not in (1, 2, 5):
+            seconds = 1
+        self.poll_interval = seconds
+        self.settings.setValue('monitor/poll_interval', seconds)
+        self.monitor.set_poll_interval(seconds)
+
+    def row_height(self):
+        return TABLE_COMPACT_ROW_HEIGHT if self.compact_rows else TABLE_ROW_HEIGHT
+
+    def set_compact_rows(self, enabled):
+        self.compact_rows = bool(enabled)
+        self.settings.setValue('appearance/compact_rows', self.compact_rows)
+        height = self.row_height()
+        self.table.verticalHeader().setDefaultSectionSize(height)
+        for row in range(self.table.rowCount()):
+            self.table.setRowHeight(row, height)
 
     def show_settings(self):
         SettingsDialog(self).exec()
@@ -626,12 +826,19 @@ class GPUSwitch(QMainWindow):
             else:
                 self.show_and_activate()
 
+    def save_window_size(self):
+        size = self.normalGeometry().size()
+        if size.isValid():
+            self.settings.setValue('window/width', size.width())
+            self.settings.setValue('window/height', size.height())
+
     def closeEvent(self, event):
+        self.save_window_size()
         if self.really_quit:
             event.accept()
             return
 
-        if self.check_minimize_to_tray.isChecked():
+        if setting_bool(self.settings, 'general/close_to_tray', True):
             event.ignore()
             self.hide()
             return
@@ -645,7 +852,7 @@ class GPUSwitch(QMainWindow):
         msg_box.exec()
 
         if msg_box.clickedButton() == btn_tray:
-            self.check_minimize_to_tray.setChecked(True)
+            self.settings.setValue('general/close_to_tray', True)
             event.ignore()
             self.hide()
         else:
@@ -665,6 +872,7 @@ class GPUSwitch(QMainWindow):
                 return
 
         self.really_quit = True
+        self.save_window_size()
         self.monitor.stop()
         if self.active_dialog is not None:
             self.active_dialog.close()

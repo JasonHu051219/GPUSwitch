@@ -25,9 +25,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .config import APP_VERSION, GITHUB_URL, ISSUES_URL
+from .config import (
+    APP_VERSION,
+    GITHUB_URL,
+    GPU_LABELS,
+    ISSUES_URL,
+    TABLE_COMPACT_ROW_HEIGHT,
+    TABLE_ROW_HEIGHT,
+)
 from .table import TableWidget, TextDelegate
-from .utils import get_resource_path, open_url
+from .theme import accent_color, contrasting_text
+from .utils import get_resource_path, open_url, setting_bool, setting_int
 
 
 class AboutDialog(QDialog):
@@ -171,12 +179,6 @@ class SettingsDialog(QDialog):
         label.setForegroundRole(QPalette.PlaceholderText)
         return label
 
-    @staticmethod
-    def placeholder_check(text):
-        check = QCheckBox(text)
-        check.setEnabled(False)
-        return check
-
     def build_general_page(self):
         page = QWidget()
         layout = QVBoxLayout(page)
@@ -194,7 +196,9 @@ class SettingsDialog(QDialog):
         behavior_layout.addWidget(self.start_minimized_check)
 
         self.close_to_tray_check = QCheckBox('点击关闭按钮时最小化到系统托盘')
-        self.close_to_tray_check.setChecked(self.window_ref.check_minimize_to_tray.isChecked())
+        self.close_to_tray_check.setChecked(
+            setting_bool(self.settings, 'general/close_to_tray', True)
+        )
         self.close_to_tray_check.toggled.connect(self.on_close_to_tray_toggled)
         behavior_layout.addWidget(self.close_to_tray_check)
 
@@ -205,15 +209,51 @@ class SettingsDialog(QDialog):
 
         layout.addWidget(behavior_group)
 
-        update_group = QGroupBox('更新（占位项）')
+        defaults_group = QGroupBox('新程序默认策略')
+        defaults_layout = QVBoxLayout(defaults_group)
+        defaults_layout.setContentsMargins(16, 20, 16, 14)
+        defaults_layout.setSpacing(10)
+        defaults_form = QFormLayout()
+        defaults_form.setContentsMargins(0, 0, 0, 0)
+        defaults_form.setHorizontalSpacing(20)
+        defaults_form.setVerticalSpacing(12)
+
+        self.default_gpu_combo = QComboBox()
+        for index, label in enumerate(GPU_LABELS):
+            self.default_gpu_combo.addItem(label, index)
+        default_gpu = setting_int(self.settings, 'defaults/gpu_index', 0)
+        if default_gpu not in (0, 1, 2):
+            default_gpu = 0
+        self.default_gpu_combo.setCurrentIndex(default_gpu)
+        self.default_gpu_combo.currentIndexChanged.connect(self.on_default_gpu_changed)
+        defaults_form.addRow('默认显卡偏好', self.default_gpu_combo)
+        defaults_layout.addLayout(defaults_form)
+
+        self.default_ask_check = QCheckBox('默认开启“运行前询问”')
+        self.default_ask_check.setChecked(
+            setting_bool(self.settings, 'defaults/ask', False)
+        )
+        self.default_ask_check.toggled.connect(self.on_default_ask_toggled)
+        defaults_layout.addWidget(self.default_ask_check)
+        layout.addWidget(defaults_group)
+
+        update_group = QGroupBox('更新')
         update_layout = QVBoxLayout(update_group)
         update_layout.setContentsMargins(16, 20, 16, 14)
         update_layout.setSpacing(10)
-        update_layout.addWidget(self.placeholder_check('启动时自动检查更新（即将推出）'))
-        update_layout.addWidget(self.placeholder_check('自动下载并安装更新（即将推出）'))
+
+        self.auto_update_check = QCheckBox('自动检查更新')
+        self.auto_update_check.setChecked(
+            setting_bool(self.settings, 'update/auto_check', True)
+        )
+        self.auto_update_check.toggled.connect(self.on_auto_update_toggled)
+        update_layout.addWidget(self.auto_update_check)
+
+        frequency = QLabel('检查频率：每月')
+        frequency.setForegroundRole(QPalette.PlaceholderText)
+        update_layout.addWidget(frequency)
         layout.addWidget(update_group)
 
-        layout.addWidget(self.hint_label('“更新”分组为占位项，将在后续版本中提供。'))
         layout.addStretch()
         return page
 
@@ -238,22 +278,14 @@ class SettingsDialog(QDialog):
         self.theme_combo.currentIndexChanged.connect(self.on_theme_changed)
         form.addRow('主题', self.theme_combo)
 
-        accent_combo = QComboBox()
-        accent_combo.addItems(['跟随系统（即将推出）', '蓝色（即将推出）', '绿色（即将推出）'])
-        accent_combo.setEnabled(False)
-        form.addRow('强调色', accent_combo)
+        self.compact_rows_check = QCheckBox('使用紧凑表格行高')
+        self.compact_rows_check.setChecked(self.window_ref.compact_rows)
+        self.compact_rows_check.toggled.connect(self.on_compact_rows_toggled)
+        form.addRow(self.compact_rows_check)
 
-        scale_combo = QComboBox()
-        scale_combo.addItems(['100%（默认）', '125%（即将推出）', '150%（即将推出）'])
-        scale_combo.setEnabled(False)
-        form.addRow('界面缩放', scale_combo)
-
-        form.addRow(self.placeholder_check('使用紧凑表格行高（即将推出）'))
         layout.addWidget(appearance_group)
 
-        layout.addWidget(self.hint_label(
-            '主题选择会立即生效。强调色、界面缩放与紧凑模式目前为占位项。'
-        ))
+        layout.addWidget(self.hint_label('主题选择会立即生效。'))
         layout.addStretch()
         return page
 
@@ -269,6 +301,17 @@ class SettingsDialog(QDialog):
         form.setHorizontalSpacing(20)
         form.setVerticalSpacing(12)
 
+        self.poll_combo = QComboBox()
+        for seconds in (1, 2, 5):
+            self.poll_combo.addItem(f'{seconds} 秒', seconds)
+        poll_index = self.poll_combo.findData(self.window_ref.poll_interval)
+        self.poll_combo.setCurrentIndex(max(0, poll_index))
+        self.poll_combo.currentIndexChanged.connect(self.on_poll_interval_changed)
+        form.addRow('进程扫描间隔', self.poll_combo)
+        form.addRow(self.hint_label(
+                    '后台扫描目标程序的时间间隔，提高间隔有助于降低负载。'
+                ))
+
         self.cooldown_spin = QSpinBox()
         self.cooldown_spin.setRange(3, 120)
         self.cooldown_spin.setSuffix(' 秒')
@@ -279,11 +322,8 @@ class SettingsDialog(QDialog):
         form.addRow(self.hint_label(
             '程序被 GPUSwitch 重启后，在此时间内不会再次触发同路径的询问弹窗。'
         ))
-        form.addRow(self.placeholder_check('检测到受监控程序时显示桌面通知（即将推出）'))
-        form.addRow(self.placeholder_check('自动跳过已设置显卡偏好的程序（即将推出）'))
         layout.addWidget(monitor_group)
 
-        layout.addWidget(self.hint_label('通知与自动跳过选项为占位项，将在后续版本中提供。'))
         layout.addStretch()
         return page
 
@@ -293,26 +333,39 @@ class SettingsDialog(QDialog):
 
     def on_close_to_tray_toggled(self, checked):
         self.settings.setValue('general/close_to_tray', checked)
-        checkbox = self.window_ref.check_minimize_to_tray
-        checkbox.blockSignals(True)
-        checkbox.setChecked(checked)
-        checkbox.blockSignals(False)
 
     def on_autostart_toggled(self, checked):
         self.window_ref.toggle_autostart(Qt.Checked if checked else Qt.Unchecked)
         actual = self.window_ref.is_autostart_enabled()
-        for checkbox in (self.autostart_check, self.window_ref.check_autostart):
-            checkbox.blockSignals(True)
-            checkbox.setChecked(actual)
-            checkbox.blockSignals(False)
+        self.autostart_check.blockSignals(True)
+        self.autostart_check.setChecked(actual)
+        self.autostart_check.blockSignals(False)
+
+    def on_auto_update_toggled(self, checked):
+        self.settings.setValue('update/auto_check', checked)
+
+    def on_default_gpu_changed(self, _index):
+        value = self.default_gpu_combo.currentData()
+        self.settings.setValue('defaults/gpu_index', int(value))
+
+    def on_default_ask_toggled(self, checked):
+        self.settings.setValue('defaults/ask', checked)
 
     def on_theme_changed(self, _index):
         mode = self.theme_combo.currentData()
         if mode:
             self.window_ref.set_theme(mode)
 
+    def on_compact_rows_toggled(self, checked):
+        self.window_ref.set_compact_rows(checked)
+
     def on_cooldown_changed(self, value):
         self.window_ref.set_cooldown_seconds(value)
+
+    def on_poll_interval_changed(self, _index):
+        seconds = self.poll_combo.currentData()
+        if seconds:
+            self.window_ref.set_poll_interval(seconds)
 
     def reset_defaults(self):
         reply = QMessageBox.question(
@@ -327,7 +380,12 @@ class SettingsDialog(QDialog):
 
         self.start_minimized_check.setChecked(False)
         self.close_to_tray_check.setChecked(True)
+        self.auto_update_check.setChecked(True)
+        self.default_gpu_combo.setCurrentIndex(0)
+        self.default_ask_check.setChecked(False)
         self.cooldown_spin.setValue(10)
+        self.poll_combo.setCurrentIndex(self.poll_combo.findData(1))
+        self.compact_rows_check.setChecked(False)
 
         theme_index = self.theme_combo.findData('system')
         self.theme_combo.blockSignals(True)
@@ -375,7 +433,12 @@ class PathEditorDialog(QDialog):
         self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.ElideRight)
-        self.table.verticalHeader().setDefaultSectionSize(36)
+        self.row_height = (
+            TABLE_COMPACT_ROW_HEIGHT
+            if getattr(self.window_ref, 'compact_rows', False)
+            else TABLE_ROW_HEIGHT
+        )
+        self.table.verticalHeader().setDefaultSectionSize(self.row_height)
 
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Interactive)
@@ -409,7 +472,18 @@ class PathEditorDialog(QDialog):
         self.paths = list(self.original_paths)
         self.table.setRowCount(len(entries))
 
+        accent = accent_color(self.palette())
+        text_color = contrasting_text(accent).name()
+        button_style = (
+            f"QPushButton {{ background-color: {accent.name()}; color: {text_color};"
+            f" border: none; border-radius: 4px; padding: 3px 12px; }}"
+            f"QPushButton:hover {{ background-color: {accent.lighter(110).name()}; }}"
+            f"QPushButton:pressed {{ background-color: {accent.darker(110).name()}; }}"
+        )
+        vertical_margin = 2 if self.row_height < TABLE_ROW_HEIGHT else 4
+
         for row, entry in enumerate(entries):
+            self.table.setRowHeight(row, self.row_height)
             name_item = QTableWidgetItem(os.path.basename(entry.path))
             name_item.setFlags(name_item.flags() & ~Qt.ItemIsEditable)
             name_item.setToolTip(entry.path)
@@ -421,12 +495,13 @@ class PathEditorDialog(QDialog):
             self.table.setItem(row, 1, path_item)
 
             btn_change = QPushButton('修改')
+            btn_change.setStyleSheet(button_style)
             btn_change.clicked.connect(
                 lambda checked=False, row=row: self.choose_path(row)
             )
             cell = QWidget()
             cell_layout = QHBoxLayout(cell)
-            cell_layout.setContentsMargins(12, 4, 12, 4)
+            cell_layout.setContentsMargins(12, vertical_margin, 12, vertical_margin)
             cell_layout.addWidget(btn_change)
             self.table.setCellWidget(row, 2, cell)
 
