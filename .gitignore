@@ -211,3 +211,7 @@ __marimo__/
 *.jpg
 bugs.txt
 setup-*.iss
+*.spec.bak
+
+# The PyInstaller spec is part of the reproducible build (see build.ps1)
+!GPUSwitch.spec
