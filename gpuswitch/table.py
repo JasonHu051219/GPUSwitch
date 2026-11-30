@@ -1,84 +1,153 @@
 from PySide6.QtCore import QEvent, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (
-    QApplication,
     QComboBox,
     QStyle,
     QStyledItemDelegate,
-    QStyleOptionViewItem,
     QTableWidget,
 )
 
 from .config import GPU_LABELS
 from .utils import check_state_value
 
-
-def is_dark_theme():
-    app = QApplication.instance()
-    return bool(app.property('gpusDarkTheme')) if app is not None else False
+ACCENT_BAR_WIDTH = 3
+ACCENT_BAR_MARGIN = 4
 
 
-def hover_colors():
-    if is_dark_theme():
-        return QColor('#ffffff'), QColor('#202124')
-    return QColor('#0078d4'), QColor('#ffffff')
+def blend(base, other, ratio):
+    """Mix two colors; ratio 0 returns base, 1 returns other."""
+    ratio = max(0.0, min(1.0, float(ratio)))
+    return QColor(
+        round(base.red() * (1 - ratio) + other.red() * ratio),
+        round(base.green() * (1 - ratio) + other.green() * ratio),
+        round(base.blue() * (1 - ratio) + other.blue() * ratio),
+    )
 
 
-class HoverTableWidget(QTableWidget):
-    """Table view that tracks the cell under the mouse for custom painting."""
+def selected_row_color(option):
+    """Subtle gray used for the selected row in both light and dark mode."""
+    palette = option.palette
+    return blend(palette.base().color(), palette.text().color(), 0.10)
+
+
+class TableWidget(QTableWidget):
+    """Plain table view that suppresses the native mouse-over highlight."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.hovered_cell = None
-        self.viewport().setMouseTracking(True)
         self.viewport().installEventFilter(self)
 
-    def set_hovered_cell(self, cell):
-        if cell != self.hovered_cell:
-            self.hovered_cell = cell
-            self.viewport().update()
-
     def eventFilter(self, obj, event):
-        if obj is self.viewport():
-            if event.type() == QEvent.MouseMove:
-                index = self.indexAt(event.position().toPoint())
-                self.set_hovered_cell(
-                    (index.row(), index.column()) if index.isValid() else None
-                )
-            elif event.type() == QEvent.Leave:
-                self.set_hovered_cell(None)
+        if obj is self.viewport() and event.type() in (
+            QEvent.HoverEnter,
+            QEvent.HoverMove,
+            QEvent.HoverLeave,
+        ):
+            return True
         return super().eventFilter(obj, event)
 
 
-class HoverTextDelegate(QStyledItemDelegate):
+class RowAwareDelegate(QStyledItemDelegate):
+    """Base delegate that paints the row selection and the accent bar."""
+
     def __init__(self, table):
         super().__init__(table)
         self.table = table
 
-    def paint(self, painter, option, index):
-        if self.table.hovered_cell != (index.row(), index.column()):
-            super().paint(painter, option, index)
-            return
+    def is_current_cell(self, index):
+        current = self.table.currentIndex()
+        if not current.isValid() or current != index:
+            return False
+        model = self.table.selectionModel()
+        return model is not None and model.isSelected(index)
 
-        background, foreground = hover_colors()
+    def paint_row_background(self, painter, option, index):
+        if option.state & QStyle.State_Selected:
+            painter.fillRect(option.rect, selected_row_color(option))
+
+    @staticmethod
+    def without_hover(option):
+        """Native item views still highlight rows under the mouse."""
+        option.state &= ~QStyle.State_MouseOver
+        return option
+
+    def paint_accent_bar(self, painter, option, index):
+        if not self.is_current_cell(index):
+            return
+        height = max(4, option.rect.height() - 14)
+        rect = QRect(
+            option.rect.left() + ACCENT_BAR_MARGIN,
+            option.rect.top() + (option.rect.height() - height) // 2,
+            ACCENT_BAR_WIDTH,
+            height,
+        )
         painter.save()
-        painter.fillRect(option.rect, background)
-        text = index.data(Qt.DisplayRole)
-        text = '' if text is None else str(text)
-        rect = option.rect.adjusted(6, 0, -6, 0)
-        text = QFontMetrics(option.font).elidedText(text, Qt.ElideRight, rect.width())
-        painter.setPen(foreground)
-        painter.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft, text)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(option.palette.highlight().color())
+        painter.drawRoundedRect(rect, ACCENT_BAR_WIDTH / 2, ACCENT_BAR_WIDTH / 2)
         painter.restore()
 
 
-class GpuPreferenceDelegate(HoverTextDelegate):
+class TextDelegate(RowAwareDelegate):
+    def paint(self, painter, option, index):
+        option = self.without_hover(option)
+        if not (option.state & QStyle.State_Selected):
+            super().paint(painter, option, index)
+            return
+
+        self.paint_row_background(painter, option, index)
+        painter.save()
+        text = index.data(Qt.DisplayRole)
+        text = '' if text is None else str(text)
+        rect = option.rect.adjusted(10, 0, -6, 0)
+        text = QFontMetrics(option.font).elidedText(text, Qt.ElideRight, rect.width())
+        painter.setPen(option.palette.text().color())
+        painter.drawText(rect, Qt.AlignVCenter | Qt.AlignLeft, text)
+        painter.restore()
+        self.paint_accent_bar(painter, option, index)
+
+
+class GpuPreferenceDelegate(TextDelegate):
     """Combo-box editor created only while the cell is being edited."""
+
+    def __init__(self, table):
+        super().__init__(table)
+        self.editor = None
+        self.editing_cell = None
 
     def createEditor(self, parent, option, index):
         editor = QComboBox(parent)
         editor.addItems(GPU_LABELS)
+        self.editor = editor
+        self.editing_cell = (index.row(), index.column())
+        editor.destroyed.connect(self._on_editor_destroyed)
         return editor
+
+    def destroyEditor(self, editor, index):
+        if self.editing_cell == (index.row(), index.column()):
+            self.editing_cell = None
+        super().destroyEditor(editor, index)
+
+    def _on_editor_destroyed(self, *_args):
+        self.editor = None
+        self.editing_cell = None
+
+    def paint(self, painter, option, index):
+        option = self.without_hover(option)
+        if self.editing_cell == (index.row(), index.column()):
+            # The combo box editor already shows the item; painting the
+            # delegate text underneath would draw it twice.
+            self.paint_row_background(painter, option, index)
+            self.paint_accent_bar(painter, option, index)
+            return
+        super().paint(painter, option, index)
+
+    def open_popup(self):
+        """Open the combo popup immediately after the first click."""
+        editor = self.editor
+        if editor is not None and editor.isVisible():
+            editor.showPopup()
 
     def setEditorData(self, editor, index):
         value = index.data(Qt.UserRole)
@@ -98,12 +167,8 @@ class GpuPreferenceDelegate(HoverTextDelegate):
             self.table.setSortingEnabled(True)
 
 
-class CheckBoxDelegate(QStyledItemDelegate):
+class CheckBoxDelegate(RowAwareDelegate):
     """Draws a theme-consistent check box for the "ask" column."""
-
-    def __init__(self, table):
-        super().__init__(table)
-        self.table = table
 
     def _box_rect(self, option):
         size = 16
@@ -115,29 +180,15 @@ class CheckBoxDelegate(QStyledItemDelegate):
         )
 
     def paint(self, painter, option, index):
-        hovered = self.table.hovered_cell == (index.row(), index.column())
-        if hovered:
-            background, _ = hover_colors()
-            painter.fillRect(option.rect, background)
-        else:
-            opt = QStyleOptionViewItem(option)
-            self.initStyleOption(opt, index)
-            opt.text = ''
-            opt.features &= ~QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
-            style = opt.widget.style() if opt.widget else QApplication.style()
-            style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        self.paint_row_background(painter, option, index)
 
         rect = self._box_rect(option)
         checked = check_state_value(index.data(Qt.CheckStateRole)) == check_state_value(Qt.Checked)
         palette = option.palette
-        dark = is_dark_theme()
         accent = palette.highlight().color()
         if checked:
             border = accent
             background = accent
-        elif dark:
-            border = QColor('#6b7075')
-            background = QColor('#2d2f31')
         else:
             border = palette.mid().color()
             background = palette.base().color()
@@ -151,6 +202,7 @@ class CheckBoxDelegate(QStyledItemDelegate):
             painter.drawLine(rect.left() + 4, rect.top() + 8, rect.left() + 7, rect.top() + 11)
             painter.drawLine(rect.left() + 7, rect.top() + 11, rect.left() + 12, rect.top() + 5)
         painter.restore()
+        self.paint_accent_bar(painter, option, index)
 
     def editorEvent(self, event, model, option, index):
         if event.type() != QEvent.MouseButtonRelease:
@@ -162,32 +214,19 @@ class CheckBoxDelegate(QStyledItemDelegate):
         return True
 
 
-class DeleteButtonDelegate(QStyledItemDelegate):
+class DeleteButtonDelegate(RowAwareDelegate):
     """Paints a small button and reports clicks without creating a widget."""
 
     delete_requested = Signal(int)
 
-    def __init__(self, table):
-        super().__init__(table)
-        self.table = table
-
     def paint(self, painter, option, index):
-        hovered = self.table.hovered_cell == (index.row(), index.column())
-        if hovered:
-            background, _ = hover_colors()
-            painter.fillRect(option.rect, background)
-        else:
-            opt = QStyleOptionViewItem(option)
-            self.initStyleOption(opt, index)
-            opt.text = ''
-            style = opt.widget.style() if opt.widget else QApplication.style()
-            style.drawControl(QStyle.CE_ItemViewItem, opt, painter, opt.widget)
+        self.paint_row_background(painter, option, index)
 
         rect = option.rect.adjusted(10, 6, -10, -6)
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor('#ff7875' if hovered else '#ff4d4f'))
+        painter.setBrush(QColor('#ff4d4f'))
         painter.drawRoundedRect(rect, 4, 4)
         font = QFont(option.font)
         font.setBold(True)
@@ -195,6 +234,7 @@ class DeleteButtonDelegate(QStyledItemDelegate):
         painter.setPen(QColor('#ffffff'))
         painter.drawText(rect, Qt.AlignCenter, '删除')
         painter.restore()
+        self.paint_accent_bar(painter, option, index)
 
     def editorEvent(self, event, model, option, index):
         if event.type() != QEvent.MouseButtonRelease:

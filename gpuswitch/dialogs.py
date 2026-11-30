@@ -2,7 +2,7 @@ import os
 
 import psutil
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QPalette
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -54,12 +54,12 @@ class AboutDialog(QDialog):
 
         subtitle = QLabel('Windows 显卡首选项管理工具')
         subtitle.setAlignment(Qt.AlignCenter)
-        subtitle.setStyleSheet('color: #8a8f98;')
+        subtitle.setForegroundRole(QPalette.PlaceholderText)
         layout.addWidget(subtitle)
 
         version = QLabel(f'版本 {APP_VERSION}')
         version.setAlignment(Qt.AlignCenter)
-        version.setStyleSheet('color: #8a8f98;')
+        version.setForegroundRole(QPalette.PlaceholderText)
         layout.addWidget(version)
 
         line = QFrame()
@@ -78,13 +78,14 @@ class AboutDialog(QDialog):
         features = QLabel('轻量进程轮询 · 显卡偏好注册表管理 · 系统托盘常驻')
         features.setWordWrap(True)
         features.setAlignment(Qt.AlignCenter)
-        features.setStyleSheet('color: #8a8f98;')
+        features.setForegroundRole(QPalette.PlaceholderText)
         layout.addWidget(features)
 
+        link_color = self.palette().link().color().name()
         links = QLabel(
-            f'<a href="{GITHUB_URL}" style="color: #5b9bd5; text-decoration: none;">GitHub 仓库</a>'
+            f'<a href="{GITHUB_URL}" style="color: {link_color}; text-decoration: none;">GitHub 仓库</a>'
             f'&nbsp;&nbsp;·&nbsp;&nbsp;'
-            f'<a href="{ISSUES_URL}" style="color: #5b9bd5; text-decoration: none;">问题反馈</a>'
+            f'<a href="{ISSUES_URL}" style="color: {link_color}; text-decoration: none;">问题反馈</a>'
         )
         links.setOpenExternalLinks(True)
         links.setAlignment(Qt.AlignCenter)
@@ -92,7 +93,7 @@ class AboutDialog(QDialog):
 
         license_label = QLabel('本项目基于 MIT License 开源。')
         license_label.setAlignment(Qt.AlignCenter)
-        license_label.setStyleSheet('color: #8a8f98;')
+        license_label.setForegroundRole(QPalette.PlaceholderText)
         layout.addWidget(license_label)
         layout.addStretch()
 
@@ -162,7 +163,7 @@ class SettingsDialog(QDialog):
     def hint_label(text):
         label = QLabel(text)
         label.setWordWrap(True)
-        label.setStyleSheet('color: #8a8f98;')
+        label.setForegroundRole(QPalette.PlaceholderText)
         return label
 
     @staticmethod

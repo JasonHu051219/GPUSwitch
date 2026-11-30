@@ -1,6 +1,6 @@
 import os
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
@@ -41,8 +41,8 @@ from .table import (
     CheckBoxDelegate,
     DeleteButtonDelegate,
     GpuPreferenceDelegate,
-    HoverTableWidget,
-    HoverTextDelegate,
+    TableWidget,
+    TextDelegate,
 )
 from .theme import apply_theme
 from .utils import check_state_value, get_resource_path, open_url, setting_bool, setting_int
@@ -211,7 +211,7 @@ class GPUSwitch(QMainWindow):
         top_bar.addWidget(self.btn_refresh)
         self.main_layout.addLayout(top_bar)
 
-        self.table = HoverTableWidget()
+        self.table = TableWidget()
         self.table.setColumnCount(5)
         self.table.setHorizontalHeaderLabels(['程序名称', '文件完整路径', '显卡偏好设置', '运行时询问', '删除程序'])
         self.table.setSortingEnabled(True)
@@ -219,7 +219,6 @@ class GPUSwitch(QMainWindow):
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setMouseTracking(True)
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.ElideRight)
         self.table.verticalHeader().setDefaultSectionSize(36)
@@ -233,7 +232,7 @@ class GPUSwitch(QMainWindow):
         header.setSectionResizeMode(1, QHeaderView.Stretch)
         header.setStretchLastSection(False)
 
-        self.text_delegate = HoverTextDelegate(self.table)
+        self.text_delegate = TextDelegate(self.table)
         self.gpu_delegate = GpuPreferenceDelegate(self.table)
         self.check_delegate = CheckBoxDelegate(self.table)
         self.delete_delegate = DeleteButtonDelegate(self.table)
@@ -300,7 +299,6 @@ class GPUSwitch(QMainWindow):
     def load_apps(self):
         self.is_loading = True
         self.table.setSortingEnabled(False)
-        self.table.set_hovered_cell(None)
         self.table.setRowCount(0)
         self.ask_list.clear()
         self.pending_changes.clear()
@@ -350,6 +348,7 @@ class GPUSwitch(QMainWindow):
     def on_table_clicked(self, index):
         if index.column() == 2:
             self.table.edit(index)
+            QTimer.singleShot(0, self.gpu_delegate.open_popup)
 
     def on_delete_requested(self, row):
         path_item = self.table.item(row, 1)
