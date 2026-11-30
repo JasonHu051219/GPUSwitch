@@ -22,7 +22,7 @@ a = Analysis(
         # --- unused stdlib / build helpers ---
         'unittest', 'doctest', 'pydoc', 'pdb', 'lib2to3',
         'distutils', 'setuptools', 'pkg_resources', 'pip', 'wheel',
-        # --- unused pywin32 GUI bits (wmi only needs win32com/pythoncom) ---
+        # --- legacy pywin32 GUI bits (not used by the psutil monitor) ---
         'pythonwin', 'win32ui', 'win32uiole', 'win32clipboard', 'win32console',
         # --- unused PySide6 modules ---
         'PySide6.QtQml', 'PySide6.QtQuick', 'PySide6.QtQuickWidgets',
@@ -58,7 +58,7 @@ _DROP = (
     'translations',
     # Windows 10/11 already provide the Universal CRT in System32
     'ucrtbase', 'api-ms-win-',
-    # pywin32 GUI/mfc runtime (not imported by wmi/win32com)
+    # pywin32 GUI/mfc runtime (not used by the psutil monitor)
     'pythonwin', 'win32ui', 'mfc140',
     # TLS backends + OpenSSL (only QLocalSocket/QtCore are used)
     'libcrypto', 'libssl',
