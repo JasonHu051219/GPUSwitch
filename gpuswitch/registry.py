@@ -60,6 +60,23 @@ class GpuPreferences:
         finally:
             winreg.CloseKey(key)
 
+    def rename_path(self, old_path, new_path):
+        """Move a preference entry to a new executable path."""
+        if old_path.lower() == new_path.lower():
+            return
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            self.REG_PATH,
+            0,
+            winreg.KEY_READ | winreg.KEY_SET_VALUE,
+        )
+        try:
+            value, value_type = winreg.QueryValueEx(key, old_path)
+            winreg.SetValueEx(key, new_path, 0, value_type, value)
+            winreg.DeleteValue(key, old_path)
+        finally:
+            winreg.CloseKey(key)
+
     def is_autostart_enabled(self):
         try:
             key = winreg.OpenKey(

@@ -4,24 +4,29 @@ import psutil
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPalette
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDialog,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QListWidget,
     QMessageBox,
     QPushButton,
     QSpinBox,
     QStackedWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from .config import APP_VERSION, GITHUB_URL, ISSUES_URL
+from .table import TableWidget, TextDelegate
 from .utils import get_resource_path, open_url
 
 
@@ -331,6 +336,159 @@ class SettingsDialog(QDialog):
         self.window_ref.set_theme('system')
 
         QMessageBox.information(self, '已恢复', '默认设置已恢复。')
+
+
+class PathEditorDialog(QDialog):
+    """Dialog for relocating the executable paths stored in the registry."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window_ref = window
+        self.registry = window.registry
+        self.original_paths = []
+        self.paths = []
+        self.path_changed = False
+        self.setWindowTitle('修改文件路径')
+        if window is not None:
+            self.setWindowIcon(window.windowIcon())
+        self.setMinimumSize(760, 460)
+        self.resize(900, 540)
+        self.build_ui()
+        self.load_entries()
+
+    def build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(12)
+
+        hint = QLabel('选择需要修改路径的程序，点击“修改”重新定位可执行文件。')
+        hint.setWordWrap(True)
+        hint.setForegroundRole(QPalette.PlaceholderText)
+        layout.addWidget(hint)
+
+        self.table = TableWidget()
+        self.table.setColumnCount(3)
+        self.table.setHorizontalHeaderLabels(['程序名称', '文件路径', '操作'])
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.ElideRight)
+        self.table.verticalHeader().setDefaultSectionSize(36)
+
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Interactive)
+        self.table.setColumnWidth(0, 220)
+        self.table.setColumnWidth(2, 100)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        header.setStretchLastSection(False)
+
+        self.text_delegate = TextDelegate(self.table)
+        self.table.setItemDelegateForColumn(0, self.text_delegate)
+        self.table.setItemDelegateForColumn(1, self.text_delegate)
+        layout.addWidget(self.table, 1)
+
+        button_row = QHBoxLayout()
+        btn_cancel = QPushButton('取消')
+        btn_cancel.clicked.connect(self.reject)
+        btn_ok = QPushButton('确定')
+        btn_ok.setDefault(True)
+        btn_ok.clicked.connect(self.apply_changes)
+        button_row.addStretch()
+        button_row.addWidget(btn_cancel)
+        button_row.addWidget(btn_ok)
+        layout.addLayout(button_row)
+
+    def load_entries(self):
+        entries = sorted(
+            self.registry.list_entries(),
+            key=lambda entry: os.path.basename(entry.path).lower(),
+        )
+        self.original_paths = [entry.path for entry in entries]
+        self.paths = list(self.original_paths)
+        self.table.setRowCount(len(entries))
+
+        for row, entry in enumerate(entries):
+            name_item = QTableWidgetItem(os.path.basename(entry.path))
+            name_item.setFlags(name_item.flags() & ~Qt.ItemIsEditable)
+            name_item.setToolTip(entry.path)
+            self.table.setItem(row, 0, name_item)
+
+            path_item = QTableWidgetItem(entry.path)
+            path_item.setFlags(path_item.flags() & ~Qt.ItemIsEditable)
+            path_item.setToolTip(entry.path)
+            self.table.setItem(row, 1, path_item)
+
+            btn_change = QPushButton('修改')
+            btn_change.clicked.connect(
+                lambda checked=False, row=row: self.choose_path(row)
+            )
+            cell = QWidget()
+            cell_layout = QHBoxLayout(cell)
+            cell_layout.setContentsMargins(12, 4, 12, 4)
+            cell_layout.addWidget(btn_change)
+            self.table.setCellWidget(row, 2, cell)
+
+    def choose_path(self, row):
+        current = self.paths[row]
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            '选择新的程序路径',
+            os.path.dirname(current),
+            'EXE (*.exe)',
+        )
+        if not file_path:
+            return
+
+        file_path = file_path.replace('/', '\\')
+        if file_path.lower() == current.lower():
+            return
+
+        self.paths[row] = file_path
+        self.table.item(row, 0).setText(os.path.basename(file_path))
+        self.table.item(row, 0).setToolTip(file_path)
+        self.table.item(row, 1).setText(file_path)
+        self.table.item(row, 1).setToolTip(file_path)
+
+    def apply_changes(self):
+        changes = [
+            (old_path, new_path)
+            for old_path, new_path in zip(self.original_paths, self.paths)
+            if old_path.lower() != new_path.lower()
+        ]
+        if not changes:
+            self.accept()
+            return
+
+        seen = {}
+        for row, path in enumerate(self.paths):
+            key = path.lower()
+            if key in seen:
+                QMessageBox.warning(
+                    self,
+                    '路径重复',
+                    f'多个程序使用了同一个路径：\n{path}',
+                )
+                return
+            seen[key] = row
+
+        applied = []
+        try:
+            for old_path, new_path in changes:
+                self.registry.rename_path(old_path, new_path)
+                applied.append((old_path, new_path))
+        except OSError as exc:
+            for old_path, new_path in reversed(applied):
+                try:
+                    self.registry.rename_path(new_path, old_path)
+                except OSError:
+                    pass
+            QMessageBox.warning(self, '错误', f'修改文件路径失败: {exc}')
+            return
+
+        self.path_changed = True
+        self.accept()
 
 
 class AskDialog(QDialog):

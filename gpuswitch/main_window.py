@@ -35,7 +35,7 @@ from .config import (
     ORGANIZATION_NAME,
     RELEASES_URL,
 )
-from .dialogs import AboutDialog, AskDialog, SettingsDialog
+from .dialogs import AboutDialog, AskDialog, PathEditorDialog, SettingsDialog
 from .monitor import ProcessMonitor
 from .registry import GpuPreferences
 from .table import (
@@ -186,6 +186,15 @@ class GPUSwitch(QMainWindow):
         self.edit_menu.addAction(action_clear_search)
         self.edit_menu.addSeparator()
 
+        action_change_path = QAction(
+            self.style().standardIcon(QStyle.SP_DirOpenIcon),
+            '修改文件路径...',
+            self,
+        )
+        action_change_path.triggered.connect(self.show_path_editor)
+        self.edit_menu.addAction(action_change_path)
+        self.edit_menu.addSeparator()
+
         self.action_apply = QAction(self.style().standardIcon(QStyle.SP_DialogApplyButton), '应用所有更改', self)
         self.action_apply.setShortcut(QKeySequence.Save)
         self.action_apply.setEnabled(False)
@@ -213,15 +222,10 @@ class GPUSwitch(QMainWindow):
         self.action_fullscreen.triggered.connect(self.toggle_fullscreen)
         self.view_menu.addAction(self.action_fullscreen)
 
-        self.settings_menu = menu_bar.addMenu('设置(&S)')
-        action_preferences = QAction(
-            self.style().standardIcon(QStyle.SP_FileDialogDetailedView),
-            '首选项...',
-            self,
-        )
-        action_preferences.setShortcut(QKeySequence('Ctrl+,'))
-        action_preferences.triggered.connect(self.show_settings)
-        self.settings_menu.addAction(action_preferences)
+        self.action_settings = QAction('设置(&S)', self)
+        self.action_settings.setShortcut(QKeySequence('Ctrl+,'))
+        self.action_settings.triggered.connect(self.show_settings)
+        menu_bar.addAction(self.action_settings)
 
         self.help_menu = menu_bar.addMenu('帮助(&H)')
         action_github = QAction('前往 GitHub 仓库', self)
@@ -545,6 +549,18 @@ class GPUSwitch(QMainWindow):
 
     def show_settings(self):
         SettingsDialog(self).exec()
+
+    def show_path_editor(self):
+        if self.pending_changes:
+            QMessageBox.information(
+                self,
+                '提示',
+                '当前有未应用的更改，请先应用更改后再修改文件路径。',
+            )
+            return
+        dialog = PathEditorDialog(self)
+        if dialog.exec() and dialog.path_changed:
+            self.load_apps()
 
     def show_about(self):
         AboutDialog(self).exec()
