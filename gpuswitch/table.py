@@ -186,12 +186,13 @@ class CheckBoxDelegate(RowAwareDelegate):
         checked = check_state_value(index.data(Qt.CheckStateRole)) == check_state_value(Qt.Checked)
         palette = option.palette
         accent = palette.highlight().color()
+        base = palette.base().color()
         if checked:
             border = accent
             background = accent
         else:
-            border = palette.mid().color()
-            background = palette.base().color()
+            border = QColor('#ffffff') if base.lightness() < 128 else palette.mid().color()
+            background = base
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(QPen(border, 1))

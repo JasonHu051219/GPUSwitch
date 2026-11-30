@@ -3,7 +3,7 @@
 ; Non-commercial use only
 
 #define MyAppName "GPUSwitch"
-#define MyAppVersion "1.1.9"
+#define MyAppVersion "1.2.0-rc1"
 #define MyAppExeName "GPUSwitch.exe"
 
 [Setup]

@@ -1,7 +1,7 @@
 import os
 
-from PySide6.QtCore import QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence
+from PySide6.QtCore import QEvent, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QPainter, QPalette
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMenu,
+    QMenuBar,
     QMessageBox,
     QPushButton,
     QStyle,
@@ -46,6 +47,58 @@ from .table import (
 )
 from .theme import apply_theme
 from .utils import check_state_value, get_resource_path, open_url, setting_bool, setting_int
+
+
+class BaseColorMenuBar(QMenuBar):
+    """Menu bar tinted with the table background and a subtle separator."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.color_source = None
+        self.setAutoFillBackground(True)
+
+    def set_color_source(self, widget):
+        if self.color_source is not None:
+            self.color_source.removeEventFilter(self)
+        self.color_source = widget
+        if widget is not None:
+            widget.installEventFilter(self)
+        self._sync_palette()
+        self.update()
+
+    def _base_color(self):
+        source = self.color_source or self
+        return source.palette().base().color()
+
+    def _line_color(self):
+        base = self._base_color()
+        if base.lightness() < 128:
+            return base.lighter(130)
+        return base.darker(112)
+
+    def _sync_palette(self):
+        base = self._base_color()
+        palette = self.palette()
+        palette.setColor(QPalette.Window, base)
+        palette.setColor(QPalette.Base, base)
+        palette.setColor(QPalette.Button, base)
+        self.setPalette(palette)
+
+    def eventFilter(self, obj, event):
+        if obj is self.color_source and event.type() == QEvent.PaletteChange:
+            self._sync_palette()
+            self.update()
+        return super().eventFilter(obj, event)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.fillRect(0, self.height() - 1, self.width(), 1, self._line_color())
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.PaletteChange:
+            self.update()
+        super().changeEvent(event)
 
 
 class GPUSwitch(QMainWindow):
@@ -95,7 +148,9 @@ class GPUSwitch(QMainWindow):
         self.monitor.start()
 
     def setup_menu_bar(self):
-        menu_bar = self.menuBar()
+        self.menu_bar = BaseColorMenuBar(self)
+        self.setMenuBar(self.menu_bar)
+        menu_bar = self.menu_bar
 
         self.file_menu = menu_bar.addMenu('文件(&F)')
         action_add = QAction(self.style().standardIcon(QStyle.SP_DialogOpenButton), '添加新程序...', self)
@@ -212,6 +267,7 @@ class GPUSwitch(QMainWindow):
         self.main_layout.addLayout(top_bar)
 
         self.table = TableWidget()
+        self.menu_bar.set_color_source(self.table)
         self.table.setColumnCount(5)
         self.table.setHorizontalHeaderLabels(['程序名称', '文件完整路径', '显卡偏好设置', '运行时询问', '删除程序'])
         self.table.setSortingEnabled(True)

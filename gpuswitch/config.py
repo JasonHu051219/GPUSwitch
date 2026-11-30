@@ -1,6 +1,6 @@
 ORGANIZATION_NAME = 'GPUSwitch'
 APPLICATION_NAME = 'GPUSwitch'
-APP_VERSION = '1.1.9'
+APP_VERSION = '1.2.0-rc1'
 
 GITHUB_URL = 'https://github.com/JasonHu051219/GPUSwitch'
 RELEASES_URL = f'{GITHUB_URL}/releases'
